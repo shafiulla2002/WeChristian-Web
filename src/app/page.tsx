@@ -1,7 +1,7 @@
 "use client";
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 export default function ChurchCodePage() {
@@ -15,38 +15,81 @@ export default function ChurchCodePage() {
     setLoading(true);
     setError('');
 
-    const trimmedCode = churchCode.trim().toLowerCase();
+    const raw = churchCode.trim();
+    const trimmedLower = raw.toLowerCase();
+    const trimmedUpper = raw.toUpperCase();
 
-    if (trimmedCode.length < 4) {
+    if (raw.length < 4) {
       setError('Please enter a valid Church Code.');
       setLoading(false);
       return;
     }
 
     try {
-      // Find church by subdomain
       const churchesRef = collection(db, 'churches');
-      const q = query(churchesRef, where('subdomain', '==', trimmedCode));
-      const querySnapshot = await getDocs(q);
+      let foundId = '';
+      let foundName = '';
 
-      if (querySnapshot.empty) {
-        setError('No church found with that code. Please check and try again.');
+      // 1. Primary lookup (same as mobile app: subdomain lowercase)
+      const q1 = await getDocs(query(churchesRef, where('subdomain', '==', trimmedLower)));
+      if (!q1.empty) {
+        foundId = q1.docs[0].id;
+        foundName = q1.docs[0].data().name || 'Your Church';
+      }
+
+      // 2. Fallback: churchCode uppercase
+      if (!foundId) {
+        const q2 = await getDocs(query(churchesRef, where('churchCode', '==', trimmedUpper)));
+        if (!q2.empty) {
+          foundId = q2.docs[0].id;
+          foundName = q2.docs[0].data().name || 'Your Church';
+        }
+      }
+
+      // 3. Fallback: churchCode lowercase
+      if (!foundId) {
+        const q3 = await getDocs(query(churchesRef, where('churchCode', '==', trimmedLower)));
+        if (!q3.empty) {
+          foundId = q3.docs[0].id;
+          foundName = q3.docs[0].data().name || 'Your Church';
+        }
+      }
+
+      // 4. Fallback: subdomain uppercase
+      if (!foundId) {
+        const q4 = await getDocs(query(churchesRef, where('subdomain', '==', trimmedUpper)));
+        if (!q4.empty) {
+          foundId = q4.docs[0].id;
+          foundName = q4.docs[0].data().name || 'Your Church';
+        }
+      }
+
+      // 5. Fallback: direct document ID match
+      if (!foundId) {
+        const dLower = await getDoc(doc(db, 'churches', trimmedLower));
+        if (dLower.exists()) {
+          foundId = dLower.id;
+          foundName = dLower.data().name || 'Your Church';
+        } else {
+          const dUpper = await getDoc(doc(db, 'churches', trimmedUpper));
+          if (dUpper.exists()) {
+            foundId = dUpper.id;
+            foundName = dUpper.data().name || 'Your Church';
+          }
+        }
+      }
+
+      if (!foundId) {
+        setError(`No church found with code "${trimmedUpper}". Please check the exact Church Code in Firebase (churches → subdomain / churchCode) and try again.`);
         setLoading(false);
         return;
       }
 
-      // Found the church
-      const churchDoc = querySnapshot.docs[0];
-      const churchId = churchDoc.id;
-      const churchName = churchDoc.data().name || 'Your Church';
-
-      // Store church info in sessionStorage or pass via URL
-      // Using URL params is cleaner for simple passing before auth
-      router.push(`/login?churchId=${churchId}&churchName=${encodeURIComponent(churchName)}`);
+      router.push(`/login?churchId=${foundId}&churchName=${encodeURIComponent(foundName)}`);
 
     } catch (err: any) {
-      console.error(err);
-      setError('Something went wrong checking the network. Please try again.');
+      console.error('Church code lookup error:', err);
+      setError(err?.message || 'Something went wrong checking the network. Please try again.');
     } finally {
       setLoading(false);
     }
